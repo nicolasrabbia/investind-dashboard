@@ -1,0 +1,102 @@
+<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mis inversiones</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{color-scheme:light dark}body{font:15px system-ui;max-width:1000px;margin:auto;padding:16px}
+input,select,button{font:inherit;padding:8px;margin:3px;max-width:100%}
+.k{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}.k div,.c{border:1px solid #8884;border-radius:10px;padding:12px;margin:8px 0}.k b{display:block;font-size:22px}
+.s{overflow-x:auto}table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #8883;text-align:right;white-space:nowrap}
+</style>
+<h2>Mis inversiones</h2>
+<div id="login" hidden><input id="em" type="email" placeholder="email"><input id="pw" type="password" placeholder="contraseña"><button id="in">Entrar</button><button id="up">Crear cuenta</button></div>
+<main id="app" hidden>
+<button data-v="dash">Dashboard</button><button data-v="db">DB</button><button id="out">Salir</button>
+<section id="dash"><div class="k" id="kpi"></div><div class="c"><canvas id="evo"></canvas></div><div class="c" style="max-width:380px"><canvas id="pie"></canvas></div><div class="s"><table id="pos"></table></div></section>
+<section id="db" hidden>
+<form id="f" class="c">
+<input name="fecha" type="date" required><select name="operacion"><option>compra</option><option>venta</option></select>
+<input name="ticker" list="tl" placeholder="ticker" required><datalist id="tl"></datalist>
+<input name="cantidad" type="number" step="any" placeholder="cantidad (láminas/unidades)" required>
+<input name="monto" type="number" step="any" placeholder="monto total" required>
+<select name="moneda"><option>USD</option><option>ARS</option><option>AUD</option><option>EUR</option><option>BRL</option></select>
+<input name="tc" type="number" step="any" placeholder="moneda por 1 USD" required>
+<input name="wallet" placeholder="wallet"><button>Guardar</button></form>
+<p>Importar Excel (reemplaza todo): <input type="file" id="xl" accept=".xlsx"></p>
+<div class="s"><table id="list"></table></div></section>
+</main>
+<script>
+const sb=supabase.createClient('https://vffsjwocsmhlqxmnydud.supabase.co','sb_publishable_N3S9yt4jD5KWa99jHxJPiA_OCCnaPIl');
+const $=id=>document.getElementById(id),F=$('f'),E=F.elements;
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`);
+const usd=n=>'US$ '+n.toLocaleString('es-AR',{maximumFractionDigits:0});
+const pc=n=>isFinite(n)?(n*100).toFixed(1)+'%':'—';
+let ops=[],T={},ch=[];
+const ok=r=>{if(r.error){alert(r.error.message);throw r.error}return r.data};
+async function load(){
+ ops=ok(await sb.from('ops').select().order('fecha').order('id').limit(5000));
+ T=Object.fromEntries(ok(await sb.from('tickers').select().limit(1000)).map(t=>[t.ticker,t]));
+ $('tl').innerHTML=Object.keys(T).map(t=>`<option>${esc(t)}`).join('');
+ draw();
+}
+const val=(q,p)=>Object.entries(q).reduce((s,[t,n])=>s+(n>1e-9?n/(T[t]?.ratio||1)*(p[t]||0):0),0);
+function xirr(flows){ // bisección
+ const t0=flows[0][0],npv=r=>flows.reduce((s,[t,v])=>s+v/(1+r)**((t-t0)/31557600000),0);
+ let a=-.99,b=10;if(npv(a)*npv(b)>0)return NaN;
+ for(let i=0;i<100;i++){const m=(a+b)/2;npv(a)*npv(m)<=0?b=m:a=m}return a;
+}
+function draw(){
+ const q={},cost={},last={},flows=[],serie=[];let neto=0,real=0;
+ for(const o of ops){
+  const t=o.ticker,n=+o.cantidad,m=+o.monto_usd,s=o.operacion=='compra'?1:-1;
+  q[t]??=0;cost[t]??=0;
+  if(s>0)cost[t]+=m;else{const c=q[t]>0?cost[t]*Math.min(n/q[t],1):0;cost[t]-=c;real+=m-c}
+  q[t]+=s*n;neto+=s*m;last[t]=m/n*(T[t]?.ratio||1);
+  flows.push([Date.parse(o.fecha),-s*m]);serie.push([o.fecha,neto,val(q,last)]);
+ }
+ const now={};for(const t in q)now[t]=+T[t]?.precio||last[t];
+ const total=val(q,now);
+ const open=Object.keys(q).filter(t=>q[t]>1e-9).map(t=>({t,v:val({[t]:q[t]},now),c:cost[t]})).sort((a,b)=>b.v-a.v);
+ const costo=open.reduce((s,p)=>s+p.c,0);
+ if(ops.length){flows.push([Date.now(),total]);serie.push(['hoy',neto,total])}
+ $('kpi').innerHTML=[['Valor actual',usd(total)],['Capital neto puesto',usd(neto)],['Ganancia total',usd(total-neto)],['Sin realizar',usd(total-costo)],['Realizada',usd(real)],['Rendimiento anual (TIR)',ops.length?pc(xirr(flows)):'—']].map(([a,b])=>`<div>${a}<b>${b}</b></div>`).join('');
+ ch.forEach(c=>c.destroy());
+ const tipo={};open.forEach(p=>{const k=T[p.t]?.tipo||'STOCK';tipo[k]=(tipo[k]||0)+p.v});
+ ch=[new Chart($('evo'),{type:'line',data:{labels:serie.map(x=>x[0]),datasets:[{label:'Capital neto',data:serie.map(x=>x[1])},{label:'Valor (precio de cada operación)',data:serie.map(x=>x[2])}]},options:{elements:{point:{radius:0}}}}),
+ new Chart($('pie'),{type:'doughnut',data:{labels:Object.keys(tipo),datasets:[{data:Object.values(tipo)}]}})];
+ $('pos').innerHTML='<tr><th>Activo<th>Cantidad<th>Precio USD (editable)<th>Valor<th>Costo<th>Retorno<th>Peso</tr>'+open.map(p=>`<tr><td>${esc(p.t)}<td>${+q[p.t].toFixed(8)}<td><input type="number" step="any" data-p="${esc(p.t)}" value="${+now[p.t].toFixed(2)}"><td>${usd(p.v)}<td>${usd(p.c)}<td>${pc(p.v/p.c-1)}<td>${pc(p.v/total)}`).join('');
+ $('list').innerHTML='<tr><th>Fecha<th>Op<th>Ticker<th>Cantidad<th>Monto<th>TC<th>USD<th>Wallet<th></tr>'+[...ops].reverse().map(o=>`<tr><td>${o.fecha}<td>${o.operacion}<td>${esc(o.ticker)}<td>${o.cantidad}<td>${o.moneda} ${o.monto}<td>${(+o.tc).toFixed(2)}<td>${usd(+o.monto_usd)}<td>${esc(o.wallet)}<td><button data-d="${o.id}">✕</button>`).join('');
+}
+async function fx(){
+ const m=E.moneda.value,d=E.fecha.value;E.tc.value=m=='USD'?1:'';if(m=='USD'||!d)return;
+ try{
+  const r=await(await fetch(m=='ARS'?`https://api.argentinadatos.com/v1/cotizaciones/dolares/contadoconliqui/${d.replaceAll('-','/')}`:`https://api.frankfurter.app/${d}?from=USD&to=${m}`)).json();
+  if(E.moneda.value==m&&E.fecha.value==d)E.tc.value=m=='ARS'?r.venta:r.rates[m];
+ }catch{} // sin cotización: se carga a mano
+}
+E.moneda.onchange=E.fecha.onchange=fx;E.fecha.valueAsDate=new Date();E.tc.value=1;
+F.onsubmit=async e=>{e.preventDefault();const o=Object.fromEntries(new FormData(F));o.ticker=o.ticker.trim().toUpperCase();o.monto_usd=o.monto/o.tc;
+ if(!T[o.ticker]){alert('Ticker desconocido: agregalo en la hoja tickets o en Supabase');return}
+ ok(await sb.from('ops').insert(o));E.cantidad.value=E.monto.value='';load()};
+document.onclick=async e=>{const d=e.target.dataset;
+ if(d.v)for(const v of['dash','db'])$(v).hidden=v!=d.v;
+ if(d.d&&confirm('¿Borrar operación?')){ok(await sb.from('ops').delete().eq('id',d.d));load()}};
+document.onchange=async e=>{const t=e.target.dataset.p;if(t){ok(await sb.from('tickers').upsert({...T[t],ticker:t,precio:+e.target.value||null}));load()}};
+$('xl').onchange=async e=>{
+ const w=XLSX.read(await e.target.files[0].arrayBuffer(),{cellDates:true}),rows=n=>XLSX.utils.sheet_to_json(w.Sheets[n],{header:1});
+ const tk={},tr=rows('tickets').slice(1);
+ for(const r of tr)if(r[7]&&+r[8]>0)tk[r[7]]={ticker:String(r[7]).trim(),tipo:'STOCK',ratio:+r[8],precio:null};
+ for(const r of tr)if(r[0])tk[r[0]]={ticker:r[0],tipo:r[1],ratio:+r[2]||1,precio:+r[3]||null};
+ const nu=rows('new db').slice(1).filter(r=>r[0] instanceof Date&&+r[4]>0&&+r[3]>0&&+r[10]>0).map(r=>({fecha:new Date(+r[0]+432e5).toISOString().slice(0,10),operacion:r[1],ticker:r[2],cantidad:r[4],monto:r[3],moneda:'ARS',tc:r[9],monto_usd:r[10],wallet:r[6]}));
+ if(!nu.length||!confirm(`Importar ${nu.length} operaciones y reemplazar las actuales?`))return;
+ ok(await sb.from('tickers').upsert(Object.values(tk)));
+ const old=ops.map(o=>o.id);
+ ok(await sb.from('ops').insert(nu)); // primero inserta: si falla no se pierde nada
+ if(old.length)ok(await sb.from('ops').delete().in('id',old));
+ e.target.value='';load()};
+const creds=()=>({email:$('em').value,password:$('pw').value});
+$('in').onclick=async()=>ok(await sb.auth.signInWithPassword(creds()));
+$('up').onclick=async()=>{const d=ok(await sb.auth.signUp(creds()));if(!d.session)alert('Revisá tu email para confirmar y después entrá')};
+$('out').onclick=()=>sb.auth.signOut();
+let was;sb.auth.onAuthStateChange((_,s)=>{const i=!!s;$('login').hidden=i;$('app').hidden=!i;if(i&&!was)setTimeout(load);was=i});
+</script></html>
