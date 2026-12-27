@@ -11,26 +11,27 @@ nav{border-bottom:1px solid #eee;margin-bottom:20px}nav button{border:0;border-r
 .k{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}.k div,.c{border:1px solid #ebebea;border-radius:10px;padding:14px;min-width:0}.k{color:#787774}.k b{display:block;font-size:22px;color:#37352f}
 .c{margin-top:14px}.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}.h{position:relative;height:280px}
 .s{overflow-x:auto}table{width:100%;border-collapse:collapse}td,th{padding:7px 8px;border-bottom:1px solid #f0efed;text-align:right;white-space:nowrap}th{color:#787774;font-weight:500}td:first-child,th:first-child{text-align:left}
-tr[data-a]:hover{background:#f7f6f3}.g{color:#0f7b55}.r{color:#c4392f}#login{max-width:320px;margin:auto}
+tfoot td,tr.tot td{font-weight:600;border-top:2px solid #d9d8d4}button.sel{background:#37352f;color:#fff}tr[data-a]:hover{background:#f7f6f3}.g{color:#0f7b55}.r{color:#c4392f}#login{max-width:320px;margin:auto}
 </style>
 <h1>Mis inversiones</h1>
 <div id="login" hidden><input id="em" type="email" placeholder="email"><input id="pw" type="password" placeholder="contraseña"><button id="in">Entrar</button></div>
 <main id="app" hidden>
 <nav><button data-v="dash" class="on">Dashboard</button><button data-v="db">Operaciones</button><button data-v="act">Activos</button><button id="out">Salir</button></nav>
 <section id="dash">
-<div class="k" id="kpi"></div>
+<div id="chips"></div><div class="k" id="kpi"></div><div class="k c" id="adv"></div>
 <div class="c"><h3 id="tit"></h3><div class="h"><canvas id="evo"></canvas></div></div>
-<div class="two"><div class="c"><h3>Peso de cada activo</h3><div class="h"><canvas id="pie"></canvas></div></div>
+<div class="two"><div class="c"><h3>Concentración por activo</h3><div class="h"><canvas id="pie"></canvas></div></div>
+<div class="c"><h3>Por tipo de activo</h3><div class="h"><canvas id="pt"></canvas></div></div>
 <div class="c"><h3>Capital neto ingresado por mes (US$)</h3><div class="h"><canvas id="bar"></canvas></div></div></div>
 <div class="c"><h3>Posiciones abiertas <small>(pasá o tocá una fila para verla en los gráficos)</small></h3><div class="s"><table id="pos"></table></div></div>
 <div class="c"><h3>Ganancias y pérdidas realizadas</h3><div class="s"><table id="rea"></table></div></div>
 </section>
 <section id="db" hidden>
-<form id="f" class="c"><input name="fecha" type="date" required><select name="operacion"><option>compra</option><option>venta</option></select><select name="ticker" id="sel" required></select><input name="cantidad" type="number" step="any" min="0" placeholder="cantidad" required><input name="monto" type="number" step="any" min="0" placeholder="monto total" required><select name="moneda"><option>USD</option><option>ARS</option><option>AUD</option><option>EUR</option><option>BRL</option></select><input name="tc" type="number" step="any" min="0" placeholder="moneda por 1 USD" required><input name="wallet" placeholder="wallet"><button>Guardar</button></form>
+<form id="f" class="c"><input name="fecha" type="date" required><select name="operacion"><option>compra</option><option>venta</option></select><select name="ticker" id="sel" required></select><input name="cantidad" type="number" step="any" min="0" placeholder="cantidad (vacío si es efectivo)"><input name="monto" type="number" step="any" min="0" placeholder="monto total" required><select name="moneda"><option>USD</option><option>ARS</option><option>AUD</option><option>EUR</option><option>BRL</option></select><input name="tc" type="number" step="any" min="0" placeholder="moneda por 1 USD" required><input name="wallet" placeholder="wallet"><button>Guardar</button></form>
 <div class="c s"><table id="list"></table></div></section>
 <section id="act" hidden>
 <p>Tipo y ratio de cada activo. El precio se actualiza solo cada hora. Cambiar un ratio recalcula toda la cartera.</p>
-<form id="n" class="c"><input name="ticker" placeholder="ticker (cripto: XXXUSD)" required><select name="tipo"><option>STOCK</option><option>CRYPTO</option></select><input name="ratio" type="number" step="any" min="0" value="1" required><button>Agregar activo</button></form>
+<form id="n" class="c"><input name="ticker" placeholder="ticker (cripto: XXXUSD)" required><select name="tipo"><option value="STOCK">Acciones</option><option value="CRYPTO">Cripto</option><option value="BOND">Bonos</option><option value="FCI">Fondos (FCI)</option><option value="FIAT">Efectivo</option></select><input name="ratio" type="number" step="any" min="0" value="1" required><button>Agregar activo</button></form>
 <div class="c s"><table id="tk"></table></div></section>
 </main>
 <script>
@@ -41,58 +42,72 @@ const usd=n=>(n<0?'-':'')+'US$ '+Math.abs(n).toLocaleString('es-AR',{maximumFrac
 const pc=n=>isFinite(n)?(n*100).toFixed(1)+'%':'—';
 const col=(n,t)=>`<span class="${n<0?'r':'g'}">${t}</span>`;
 const PAL=['#f2a93b','#5b8def','#8b6fd6','#4dab9a','#e16f64','#d5709b','#9a8878','#6c9a3f','#53a8c9','#c9a227','#787774','#b65f3a','#3b6e8f'];
-let ops=[],T={},P={},sel=null,ch={};
+let all=[],ops=[],T={},P={},sel=null,F=null,ch={};
+const NOM={STOCK:'Acciones',CRYPTO:'Cripto',BOND:'Bonos',FCI:'Fondos (FCI)',FIAT:'Efectivo'},tipo=t=>T[t]?.tipo||'STOCK';
 const ok=r=>{if(r.error){alert(r.error.message);throw r.error}return r.data};
 const ratio=t=>+T[t]?.ratio||1;
 async function load(){
- ops=ok(await sb.from('ops').select().order('fecha').order('id'));
+ all=ok(await sb.from('ops').select().order('fecha').order('id'));
  T=Object.fromEntries(ok(await sb.from('tickers').select().order('ticker')).map(t=>[t.ticker,t]));
- calc();draw();
+ draw();
 }
 function pos(t){return P[t]??={q:0,cost:0,neto:0,real:0,vendido:0,costoV:0,compras:0,last:0}}
 function apply(P_,o){const p=P_,n=+o.cantidad,m=+o.monto_usd;
  if(o.operacion=='compra'){p.q+=n;p.cost+=m;p.neto+=m;p.compras+=m}
  else{const c=p.q>0?p.cost*Math.min(n/p.q,1):0;p.q-=n;p.cost-=c;p.neto-=m;p.real+=m-c;p.vendido+=m;p.costoV+=c}
  p.last=m/n*ratio(o.ticker)}
-function calc(){P={};for(const o of ops)apply(pos(o.ticker),o);
+function calc(){ops=all.filter(o=>!F||tipo(o.ticker)==F);P={};for(const o of ops)apply(pos(o.ticker),o);
  for(const t in P){const p=P[t];p.precio=+T[t]?.precio||p.last;p.v=p.q>1e-9?p.q/ratio(t)*p.precio:0}}
 // serie semanal + cada fecha de operación; t=null es toda la cartera
 function serie(t){
  const mine=ops.filter(o=>!t||o.ticker==t);if(!mine.length)return[];
  const hoy=new Date().toISOString().slice(0,10),d0=mine[0].fecha,fechas=new Set(mine.map(o=>o.fecha));
  for(let d=Date.parse(d0);d<Date.parse(hoy);d+=6048e5)fechas.add(new Date(d).toISOString().slice(0,10));
- fechas.delete(hoy);const S={},idx={},px={};let i=0;
+ fechas.delete(hoy);const S={},idx={},px={};let i=0,u=0,k2=0;const sp=T.SP500?.hist||[];
+ const spx=f=>{while(k2<sp.length-1&&sp[k2+1][0]<=f)k2++;return sp[k2]?.[1]};
  const out=[...fechas].sort().map(f=>{
-  while(i<mine.length&&mine[i].fecha<=f){const o=mine[i++];apply(S[o.ticker]??={q:0,cost:0,neto:0,real:0,vendido:0,costoV:0,compras:0},o);px[o.ticker]={f:o.fecha,p:S[o.ticker].last}}
+  while(i<mine.length&&mine[i].fecha<=f){const o=mine[i++];apply(S[o.ticker]??={q:0,cost:0,neto:0,real:0,vendido:0,costoV:0,compras:0},o);px[o.ticker]={f:o.fecha,p:S[o.ticker].last};const x=spx(o.fecha);if(x)u+=(o.operacion=='compra'?1:-1)*o.monto_usd/x}
   let v=0,n=0;
   for(const k in S){const h=T[k]?.hist||[];let j=idx[k]??0;while(j<h.length&&h[j][0]<=f)j++;idx[k]=j;
    const w=h[j-1],p=w&&w[0]>=px[k].f?w[1]:px[k].p;n+=S[k].neto;if(S[k].q>1e-9)v+=S[k].q/ratio(k)*p}
-  return{f,v,n}});
+  const x=spx(f);return{f,v,n,s:x?u*x:null}});
  const a=t?[P[t]]:Object.values(P);
- out.push({f:hoy,v:a.reduce((s,p)=>s+p.v,0),n:a.reduce((s,p)=>s+p.neto,0)});return out;
+ out.push({f:hoy,s:T.SP500?.precio?u*T.SP500.precio:null,v:a.reduce((s,p)=>s+p.v,0),n:a.reduce((s,p)=>s+p.neto,0)});return out;
 }
 function tir(total){const fl=ops.map(o=>[Date.parse(o.fecha),(o.operacion=='compra'?-1:1)*o.monto_usd]);if(!fl.length)return NaN;fl.push([Date.now(),total]);
  const npv=r=>fl.reduce((s,[t,v])=>s+v/(1+r)**((t-fl[0][0])/31557600000),0);let a=-.99,b=10;if(npv(a)*npv(b)>0)return NaN;
  for(let i=0;i<80;i++){const m=(a+b)/2;npv(a)*npv(m)<=0?b=m:a=m}return a}
 function chart(id,cfg){ch[id]?.destroy();cfg.options={maintainAspectRatio:false,...cfg.options};ch[id]=new Chart($(id),cfg)}
-function evo(){const s=serie(sel);$('tit').textContent=(sel||'Cartera completa')+': valor vs. haber guardado los dólares';
+function evo(){const s=serie(sel);$('tit').textContent=(sel||'Cartera completa')+': tu cartera vs. dólares vs. S&P 500';
  const line=(label,k,c,fill)=>({label,data:s.map(x=>Math.round(x[k])),borderColor:c,backgroundColor:c+'18',fill,pointRadius:0,borderWidth:2});
- chart('evo',{type:'line',data:{labels:s.map(x=>x.f),datasets:[line('Valor invertido','v','#2383e2',true),line('Solo dólares (capital neto)','n','#9b9a97',false)]},options:{interaction:{mode:'index',intersect:false},scales:{x:{ticks:{maxTicksLimit:10}}}}})}
+ chart('evo',{type:'line',data:{labels:s.map(x=>x.f),datasets:[line('Valor invertido','v','#2383e2',true),line('Solo dólares (capital neto)','n','#9b9a97',false),line('Mismas compras en S&P 500','s','#f2a93b',false)]},options:{interaction:{mode:'index',intersect:false},scales:{x:{ticks:{maxTicksLimit:10}}}}})}
 function pick(t){if(t!==sel){sel=t;evo();bars()}}
 function bars(){const m={};for(const o of ops){if(sel&&o.ticker!=sel)continue;const k=o.fecha.slice(0,7);m[k]=(m[k]||0)+(o.operacion=='compra'?1:-1)*o.monto_usd}
  const k=Object.keys(m).sort();chart('bar',{type:'bar',data:{labels:k,datasets:[{data:k.map(x=>Math.round(m[x])),backgroundColor:k.map(x=>m[x]<0?'#e16f64':'#5b8def')}]},options:{plugins:{legend:{display:false}}}})}
+// TWR (Dietz), volatilidad y caída máxima sobre la serie
+function avz(s){let idx=1,max=1,dd=0,last=1,lf=s[0]?.f;const w=[];
+ for(let i=1;i<s.length;i++){const a=s[i-1],b=s[i],fl=b.n-a.n,base=a.v+Math.max(fl,0);if(base>0)idx*=1+(b.v-a.v-fl)/base;
+  max=Math.max(max,idx);dd=Math.min(dd,idx/max-1);if(Date.parse(b.f)-Date.parse(lf)>=6048e5){w.push(idx/last-1);last=idx;lf=b.f}}
+ const años=s.length?(Date.parse(s.at(-1).f)-Date.parse(s[0].f))/315576e5:0,m=w.reduce((a,x)=>a+x,0)/w.length;
+ const twr=años>0?idx**(1/años)-1:NaN,vol=Math.sqrt(w.reduce((a,x)=>a+(x-m)**2,0)/(w.length-1)*52);return{acum:idx-1,twr,dd,vol,sharpe:(twr-.04)/vol}}
 function draw(){
- const all=Object.entries(P),open=all.filter(([,p])=>p.v>0).sort((a,b)=>b[1].v-a[1].v),sum=k=>all.reduce((s,[,p])=>s+p[k],0);
- const total=sum('v'),neto=sum('neto'),costo=sum('cost'),w=open.map(([,p])=>p.v/total);
- const rank=[...open].sort((a,b)=>b[1].v/b[1].cost-a[1].v/a[1].cost),ext=x=>x?`${esc(x[0])} ${pc(x[1].v/x[1].cost-1)}`:'—';
- $('kpi').innerHTML=[['Valor actual',usd(total)],['Capital neto',usd(neto)],['Ganancia total vs. dólares',col(total-neto,usd(total-neto))],['Rendimiento anual (TIR)',pc(tir(total))],['No realizada',col(total-costo,usd(total-costo))],['Realizada',col(sum('real'),usd(sum('real')))],['Cripto en cartera',pc(open.reduce((s,[t,p])=>s+(T[t]?.tipo=='CRYPTO'?p.v:0),0)/total)],['Mayor posición',open[0]?`${esc(open[0][0])} ${pc(w[0])}`:'—'],['Activos efectivos (diversificación)',open.length?(1/w.reduce((s,x)=>s+x*x,0)).toFixed(1):'—'],['Mejor posición',ext(rank[0])],['Peor posición',ext(rank.at(-1))]].map(([a,b])=>`<div>${a}<b>${b}</b></div>`).join('');
+ calc();
+ $('chips').innerHTML=[null,...new Set(all.map(o=>tipo(o.ticker)))].map(k=>`<button data-f="${esc(k||'')}" class="${k==F?'sel':''}">${k?esc(NOM[k]||k):'Todo'}</button>`).join('');
+ const rows=Object.entries(P),open=rows.filter(([,p])=>p.v>0).sort((a,b)=>b[1].v-a[1].v),sum=k=>rows.reduce((a,[,p])=>a+p[k],0);
+ const total=sum('v'),neto=sum('neto'),costo=sum('cost'),serieT=serie(null),spv=serieT.at(-1)?.s??NaN,a=avz(serieT),mine=tir(total),bench=isFinite(spv)?tir(spv):NaN;
+ const cards=l=>l.map(([x,y,h])=>`<div title="${h||''}">${x}<b>${y}</b></div>`).join('');
+ $('kpi').innerHTML=cards([['Valor actual',usd(total)],['Capital neto',usd(neto)],['Ganancia total vs. dólares',col(total-neto,usd(total-neto))],['No realizada',col(total-costo,usd(total-costo))],['Realizada',col(sum('real'),usd(sum('real')))],['Ventaja vs. S&P 500',isFinite(spv)?col(total-spv,usd(total-spv)):'—']]);
+ $('adv').innerHTML=cards([['TIR anual (MWR)',pc(mine),'Tu rendimiento según cuándo pusiste cada dólar'],['TIR en S&P 500',pc(bench),'Mismos aportes invertidos en el índice'],['TWR anualizado',pc(a.twr),'Rendimiento de tus elecciones, sin el efecto de los aportes'],['TWR acumulado',pc(a.acum)],['Volatilidad anual',pc(a.vol),'Cuánto oscila la cartera'],['Caída máxima',pc(a.dd),'Peor baja desde un pico'],['Sharpe (tasa libre 4%)',isFinite(a.sharpe)?a.sharpe.toFixed(2):'—','Rendimiento extra por unidad de riesgo']]);
  sel=null;evo();bars();
+ const g={};open.forEach(([t,p])=>g[tipo(t)]=(g[tipo(t)]||0)+p.v);
+ chart('pt',{type:'doughnut',data:{labels:Object.keys(g).map(k=>`${NOM[k]||k} ${pc(g[k]/total)}`),datasets:[{data:Object.values(g).map(Math.round),backgroundColor:PAL}]},options:{plugins:{legend:{position:'right'}}}});
  chart('pie',{type:'doughnut',data:{labels:open.map(([t,p])=>`${t} ${pc(p.v/total)}`),datasets:[{data:open.map(([,p])=>Math.round(p.v)),backgroundColor:PAL}]},options:{plugins:{legend:{position:'right'}},onHover:(e,a)=>pick(a.length?open[a[0].index][0]:null)}});
- $('pos').innerHTML='<tr><th>Activo<th>Cantidad<th>Precio<th>Costo<th>Valor<th>Resultado<th>Retorno<th>Peso</tr>'+open.map(([t,p])=>`<tr data-a="${esc(t)}"><td><b>${esc(t)}</b><td>${+p.q.toFixed(6)}<td>${p.precio.toLocaleString('es-AR',{maximumFractionDigits:2})}<td>${usd(p.cost)}<td>${usd(p.v)}<td>${col(p.v-p.cost,usd(p.v-p.cost))}<td>${col(p.v-p.cost,pc(p.v/p.cost-1))}<td>${pc(p.v/total)}`).join('');
- $('rea').innerHTML='<tr><th>Activo<th>Estado<th>Costo de lo vendido<th>Cobrado<th>Resultado<th>Retorno</tr>'+all.filter(([,p])=>p.vendido>0).sort((a,b)=>b[1].real-a[1].real).map(([t,p])=>`<tr data-a="${esc(t)}"><td><b>${esc(t)}</b><td>${p.q>1e-9?'venta parcial':'cerrada'}<td>${usd(p.costoV)}<td>${usd(p.vendido)}<td>${col(p.real,usd(p.real))}<td>${col(p.real,pc(p.real/p.costoV))}`).join('');
- $('sel').innerHTML=Object.keys(T).filter(t=>T[t].tipo!='FIAT').map(t=>`<option>${esc(t)}`).join('');
- $('list').innerHTML='<tr><th>Fecha<th>Op<th>Ticker<th>Cantidad<th>Monto<th>TC<th>US$<th>Wallet<th></tr>'+[...ops].reverse().map(o=>`<tr><td>${o.fecha}<td>${o.operacion}<td>${esc(o.ticker)}<td>${o.cantidad}<td>${esc(o.moneda)} ${o.monto}<td>${(+o.tc).toFixed(2)}<td>${(+o.monto_usd).toFixed(2)}<td>${esc(o.wallet)}<td><button data-d="${o.id}">✕</button>`).join('');
- $('tk').innerHTML='<tr><th>Ticker<th>Tipo<th>Ratio<th>Precio US$<th></tr>'+Object.values(T).map(t=>{const a=`data-t="${esc(t.ticker)}"`;return`<tr><td>${esc(t.ticker)}<td><select ${a} data-k="tipo">${['STOCK','CRYPTO','FIAT'].map(x=>`<option ${x==t.tipo?'selected':''}>${x}`).join('')}</select><td><input type="number" step="any" min="0" ${a} data-k="ratio" value="${t.ratio}"><td><input type="number" step="any" ${a} data-k="precio" value="${t.precio??''}"><td>${P[t.ticker]?'':`<button data-x="${esc(t.ticker)}">✕</button>`}`}).join('');
+ $('pos').innerHTML='<tr><th>Activo<th>Cantidad<th>Precio<th>Costo<th>Valor<th>Resultado<th>Retorno<th>Peso</tr>'+open.map(([t,p])=>`<tr data-a="${esc(t)}"><td><b>${esc(t)}</b><td>${+p.q.toFixed(6)}<td>${p.precio.toLocaleString('es-AR',{maximumFractionDigits:2})}<td>${usd(p.cost)}<td>${usd(p.v)}<td>${col(p.v-p.cost,usd(p.v-p.cost))}<td>${col(p.v-p.cost,pc(p.v/p.cost-1))}<td>${pc(p.v/total)}`).join('')+`<tr class="tot"><td>Total<td><td><td>${usd(costo)}<td>${usd(total)}<td>${col(total-costo,usd(total-costo))}<td>${col(total-costo,pc(total/costo-1))}<td>${total?'100%':'—'}`;
+ const vend=rows.filter(([t,p])=>p.vendido>0&&tipo(t)!='FIAT'),sv=k=>vend.reduce((a,[,p])=>a+p[k],0);
+ $('rea').innerHTML='<tr><th>Activo<th>Estado<th>Costo de lo vendido<th>Cobrado<th>Resultado<th>Retorno</tr>'+vend.filter(Boolean).sort((a,b)=>b[1].real-a[1].real).map(([t,p])=>`<tr data-a="${esc(t)}"><td><b>${esc(t)}</b><td>${p.q>1e-9?'venta parcial':'cerrada'}<td>${usd(p.costoV)}<td>${usd(p.vendido)}<td>${col(p.real,usd(p.real))}<td>${col(p.real,pc(p.real/p.costoV))}`).join('')+`<tr class="tot"><td>Total<td><td>${usd(sv('costoV'))}<td>${usd(sv('vendido'))}<td>${col(sum('real'),usd(sum('real')))}<td>${col(sum('real'),pc(sum('real')/sv('costoV')))}`;
+ $('sel').innerHTML=Object.keys(T).filter(t=>T[t].tipo!='INDEX').map(t=>`<option>${esc(t)}`).join('');
+ $('list').innerHTML='<tr><th>Fecha<th>Op<th>Ticker<th>Cantidad<th>Monto<th>TC<th>US$<th>Wallet<th></tr>'+[...all].reverse().map(o=>`<tr><td>${o.fecha}<td>${o.operacion}<td>${esc(o.ticker)}<td>${o.cantidad}<td>${esc(o.moneda)} ${o.monto}<td>${(+o.tc).toFixed(2)}<td>${(+o.monto_usd).toFixed(2)}<td>${esc(o.wallet)}<td><button data-d="${o.id}">✕</button>`).join('');
+ $('tk').innerHTML='<tr><th>Ticker<th>Tipo<th>Ratio<th>Precio US$<th></tr>'+Object.values(T).filter(t=>t.tipo!='INDEX').map(t=>{const a=`data-t="${esc(t.ticker)}"`;return`<tr><td>${esc(t.ticker)}<td><select ${a} data-k="tipo">${Object.keys(NOM).map(x=>`<option value="${x}" ${x==t.tipo?'selected':''}>${NOM[x]}`).join('')}</select><td><input type="number" step="any" min="0" ${a} data-k="ratio" value="${t.ratio}"><td><input type="number" step="any" ${a} data-k="precio" value="${t.precio??''}"><td>${all.some(o=>o.ticker==t.ticker)?'':`<button data-x="${esc(t.ticker)}">✕</button>`}`}).join('');
 }
 for(const id of['pos','rea']){$(id).onmouseover=$(id).onclick=e=>{const r=e.target.closest('[data-a]');if(r)pick(r.dataset.a)};$(id).onmouseleave=()=>pick(null)}
 $('pie').onmouseleave=()=>pick(null);
@@ -100,10 +115,11 @@ async function fx(){const m=E.moneda.value,d=E.fecha.value;E.tc.value=m=='USD'?1
  try{const r=await(await fetch(m=='ARS'?`https://api.argentinadatos.com/v1/cotizaciones/dolares/contadoconliqui/${d.replaceAll('-','/')}`:`https://api.frankfurter.app/${d}?from=USD&to=${m}`)).json();
   if(E.moneda.value==m&&E.fecha.value==d)E.tc.value=m=='ARS'?r.venta:r.rates[m]}catch{}}
 E.moneda.onchange=E.fecha.onchange=fx;E.fecha.valueAsDate=new Date();E.tc.value=1;
-$('f').onsubmit=async e=>{e.preventDefault();const o=Object.fromEntries(new FormData(e.target));if(!(o.cantidad>0&&o.monto>0&&o.tc>0))return alert('Cantidad, monto y tipo de cambio deben ser mayores a 0');o.monto_usd=o.monto/o.tc;
+$('f').onsubmit=async e=>{e.preventDefault();const o=Object.fromEntries(new FormData(e.target));const cash=tipo(o.ticker)=='FIAT';if(cash)o.cantidad=o.monto/o.tc;if(!(o.cantidad>0&&o.monto>0&&o.tc>0))return alert('Cantidad, monto y tipo de cambio deben ser mayores a 0');o.monto_usd=o.monto/o.tc;
  ok(await sb.from('ops').insert(o));E.cantidad.value=E.monto.value='';load()};
 $('n').onsubmit=async e=>{e.preventDefault();const o=Object.fromEntries(new FormData(e.target));o.ticker=o.ticker.trim().toUpperCase();ok(await sb.from('tickers').insert(o));e.target.reset();load()};
 document.onclick=async e=>{const d=e.target.dataset;
+ if(d.f!==undefined){F=d.f||null;draw()}
  if(d.v){for(const v of['dash','db','act'])$(v).hidden=v!=d.v;document.querySelectorAll('[data-v]').forEach(b=>b.classList.toggle('on',b==e.target))}
  if(d.d&&confirm('¿Borrar operación?')){ok(await sb.from('ops').delete().eq('id',d.d));load()}
  if(d.x&&confirm('¿Borrar '+d.x+'?')){ok(await sb.from('tickers').delete().eq('ticker',d.x));load()}};
